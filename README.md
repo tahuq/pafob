@@ -1,108 +1,68 @@
-# pafob
+# gokot
 
-Use pafob when you want sniff check on media types to fail loudly in CI instead of quietly in production.
+gokot is an offline reader of JSON Web Tokens, stating clearly if one is valid right now and when that will change.
 
-Sniff check checks for media types (typescript, single file, no dependencies)
+## The five minute hunt
 
+You get an unauthorised response while the credential appears perfectly ordinary, as they all do. Typical culprits are a lapsed lifetime, a start time not yet reached or the wrong intended recipient. Each can be read from the claims after converting epoch numbers to dates.
 
-## Documentation
-
-- [Usage guide](./USAGE.md): commands, flags and exit codes
-- [Design notes](./DESIGN.md): scope and the decisions behind the output format
-- [FAQ](./FAQ.md): common questions about sniff check
-- [Changelog](./CHANGELOG.md): what changed in each release
-- [Examples](./EXAMPLES.md): sample inputs and the reports they produce
-- [Releases](https://github.com/tahuq/pafob/releases) and [wiki](https://github.com/tahuq/pafob/wiki)
-
-## The problem
-
-File extensions map to types differently across operating systems. That alone justifies a check. Add the fact that multipart boundaries must not appear inside any part body.
-
-## Setup
+## Usage
 
 ```sh
-npm install github:tahuq/pafob
+gokot "$ID_TOKEN"
+kubectl get secret ci -o template='{{.data.token}}' | gokot -
+gokot --leeway 30 --aud reports-service jwt.dat
 ```
 
-Zero dependencies; requires Node 20 or newer.
+Piping the token in avoids leaving it in your command log.
 
-## Quick start
+## What is reported
 
-```sh
-npx pafob sample.mime
-```
+- A verdict of live, lapsed or premature, plus how long.
+- The three lifetime claims shown in both your zone and Zulu.
+- Issuer, subject, audience and scopes.
+- The signing algorithm and key id from the header.
 
-From code:
+## Signature
 
-```ts
-import { run } from "./index";
+Reading claims says nothing about whether they were forged. Pass `--key public.pem` or a JWKS file to verify the signature, and without one the output carries an unverified banner. The algorithm is taken from your key and not from the token header, which closes the old trick of switching to a symmetric method or to none.
 
-process.exitCode = run(["--stop", "sample.mime"]);
-```
+## Warnings
 
-Returns 0 if nothing was found, 1 if any check failed, 2 if the input could not be read.
+A token with no expiry, a lifetime longer than a day, sensitive looking data in the payload or an algorithm of none are each pointed out. The payload is only encoded, so anyone holding the token can read it.
 
-## Command-line options
+## Clock skew
 
-| Option | Effect |
-|---|---|
-| `--first N` | check only the first N types |
-| `--json` | emit a JSON array of findings |
-| `--from-stdin` | take input on standard input |
-| `--stop` | halt after the first failing check |
+A token rejected as not yet valid moments after issue points to a clock that is behind on the receiving side. `--at` evaluates the token at a chosen instant, so you can ask what the server would have seen at the time in its log.
 
-## Checks
+## Opaque and encrypted forms
 
-- Application/octet-stream is the safe default for unknown binary data.
-- Type and subtype are case-insensitive, parameter values may not be.
-- Browsers sniff content and may ignore a declared type unless nosniff is set.
-- Parameters like charset are part of the media type and change its meaning.
+Opaque tokens are not JWTs, and the tool says so instead of printing decoding errors. Encrypted tokens with five segments show their header only.
 
-## Common questions
+## Exit status
 
-**CI friendly?**
-Yes; exit status plus optional JSON.
+0 for a usable token, 1 for expired or premature, 2 for a bad signature and 3 for input that is not a token.
 
-**Large inputs?**
-It reads types incrementally, so memory use stays low.
+## No network
 
-**Same input, same output?**
-Yes, byte for byte.
+It never fetches keys on its own. Obtain the public keys separately, inspect them and hand them over. A tool that follows a URL named inside an untrusted token is exactly how verification gets subverted, so there is no option to do it.
 
-**Why not a full framework?**
-This is meant to be dropped into a script without adding a dependency tree.
+## Installing
 
+It is one script using the standard library for decoding, with an optional cryptography package for signature checks.
 
-## Not supported
+## Batches
 
-Pathological inputs may be slow; correctness wins.
+A file with one token per line is processed as a batch, and each gets a single summary line with its subject, status and remaining time. This is handy when service accounts have been issued at different times and someone needs to know which to rotate first. Sorting is by expiry.
 
-## Reporting issues
+## In scripts
 
-Open an issue with the smallest type that shows the problem.
+`--min-remaining 300` turns the check into a guard that fails when less than five minutes are left, so a long deployment does not start with a credential that will die halfway. The message says how much time remains.
 
-## Reference
+## Redacted output
 
-File extensions map to types differently across operating systems. Multipart boundaries must not appear inside any part body. Application/octet-stream is the safe default for unknown binary data. Type and subtype are case-insensitive, parameter values may not be. Browsers sniff content and may ignore a declared type unless nosniff is set. Parameters like charset are part of the media type and change its meaning.
+For sharing, a redaction switch shows the structure and times but blanks the contents. The token itself is never echoed back.
 
-## Example run
+## Time display
 
-```
-[FIXABLE] pafob type=1 file extensions map to types differently across operating sy
-[OK] pafob type=2 multipart boundaries must not appear inside any part body
-[OK] pafob type=3 application/octet-stream is the safe default for unknown bin
-[WARN] pafob type=4 type and subtype are case-insensitive, parameter values may 
-[FIXABLE] pafob type=5 browsers sniff content and may ignore a declared type unless
-```
-
-## How it is tested
-
-Tests run every check against small inputs and compare the result with a golden file. Regressions get a new golden file.
-
-## Principles
-
-Stable ordering of results. Fails closed; options open it up. Results on stdout, errors on stderr.
-
-## Releases
-
-- 0.1.0 published as a GitHub release.
+Durations are rounded to the two largest units, such as 3 hours 12 minutes, because more precision does not help anyone decide what to do.
